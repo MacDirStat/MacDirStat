@@ -1,0 +1,22 @@
+name: macOS build
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install librsvg
+      - name: Run XCTest suite
+        run: swift test --disable-sandbox
+      - name: Run filesystem regression checks
+        run: swift run --disable-sandbox RegressionChecks
+      - name: Test Trash selection safety
+        run: bash Tests/Safety/run-trash-safety.sh
+      - name: Package application and source release
+        run: ALLOW_ADHOC=1 ./scripts/package-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MacDirStat-release
+          path: releases/*/

@@ -1,0 +1,23 @@
+name: Performance benchmarks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run release benchmarks
+        run: |
+          set -o pipefail
+          echo "MacDirStat performance benchmark results" | tee benchmark-results.txt
+          echo "Runner: $(sw_vers -productVersion), $(uname -m)" | tee -a benchmark-results.txt
+          echo "Scan input: /Library/Developer/CommandLineTools" | tee -a benchmark-results.txt
+          swift run --disable-sandbox -c release ScanBench /Library/Developer/CommandLineTools 2>&1 | tee -a benchmark-results.txt
+          swift run --disable-sandbox -c release TreemapBench 2>&1 | tee -a benchmark-results.txt
+          swift run --disable-sandbox -c release SearchBench 2>&1 | tee -a benchmark-results.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macdirstat-benchmark-results
+          path: benchmark-results.txt

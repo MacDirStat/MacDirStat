@@ -1,0 +1,14 @@
+.build/
+.build-intel/
+.swiftpm/
+dist/
+releases/
+.release-stage.*/
+.DS_Store
+.signing-identity
+.signing-requirement
+Resources/Icons/*.icns
+Resources/Icons/*.iconset/
+Resources/Icons/MacDirStat-Icon-*.png
+__pycache__/
+*.py[cod]
