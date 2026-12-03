@@ -15,6 +15,9 @@ public final class FileIndex: @unchecked Sendable {
     private let typeLock = NSLock()
     private var logicalStats: [ExtensionStat]
     private var allocatedStats: [ExtensionStat]
+    public let grouping: TypeGrouping
+    private var groupedLogicalStats: [ExtensionStat]
+    private var groupedAllocatedStats: [ExtensionStat]
     private var logicalBuckets: [String: (bytes: Int64, count: Int)]
     private var allocatedBuckets: [String: (bytes: Int64, count: Int)]
     public init(root: Node) {
@@ -37,11 +40,25 @@ public final class FileIndex: @unchecked Sendable {
         allocatedBuckets = Self.makeBuckets(files, mode: .allocated)
         logicalStats = Self.makeStats(logicalBuckets)
         allocatedStats = Self.makeStats(allocatedBuckets)
+        grouping = TypeGrouping(logical:logicalStats,allocated:allocatedStats)
+        groupedLogicalStats = grouping.grouped(logicalStats)
+        groupedAllocatedStats = grouping.grouped(allocatedStats)
     }
     public func stats(_ mode: SizeMode) -> [ExtensionStat] {
         typeLock.lock(); defer { typeLock.unlock() }
         return mode == .logical ? logicalStats : allocatedStats
     }
+
+    public func groupedStats(_ mode:SizeMode)->[ExtensionStat] {
+        typeLock.lock(); defer {typeLock.unlock()}
+        return mode == .logical ? groupedLogicalStats : groupedAllocatedStats
+    }
+    public func rawKeys(for selected:Set<String>,mode:SizeMode)->Set<String> {
+        guard !selected.isEmpty else {return []}
+        let keys=grouping.rawKeys(selected,in:stats(mode))
+        return keys.isEmpty ? ["/no-selected-types"] : keys
+    }
+    public func rareMembers(_ mode:SizeMode)->[ExtensionStat] { grouping.members(stats(mode)) }
 
     private static func makeBuckets(_ files:[Node], mode:SizeMode)->[String:(bytes:Int64,count:Int)] {
         var buckets:[String:(bytes:Int64,count:Int)] = [:]
@@ -81,6 +98,8 @@ public final class FileIndex: @unchecked Sendable {
         }
         logicalStats = Self.makeStats(logicalBuckets)
         allocatedStats = Self.makeStats(allocatedBuckets)
+        groupedLogicalStats = grouping.grouped(logicalStats)
+        groupedAllocatedStats = grouping.grouped(allocatedStats)
     }
 
     /// Identifies only extensionless files still classified as unknown or executable.
@@ -128,19 +147,22 @@ public final class FileIndex: @unchecked Sendable {
 
                 var detectedKey:String?
                 let path=node.id
-                if let fingerprint = FileType.fingerprint(path:path) {
+                if let snapshot = FileType.snapshot(path:path) {
+                    let fingerprint = snapshot.key
                     if let cached = cache.result(for:fingerprint) {
+                        if FileType.snapshot(path:path)?.key == fingerprint {
                         if FileType.isDetectedType(cached) { detectedKey = cached }
                         else if cached.isEmpty { detectedKey=FileType.contextualUnknown(path:path) }
+                        }
                     } else {
-                        switch FileType.detect(path:path) {
+                        switch FileType.detect(path:path,expected:snapshot) {
                         case .identified(let key):
-                            if FileType.fingerprint(path:path) == fingerprint {
+                            if FileType.snapshot(path:path)?.key == fingerprint {
                                 cache.store(key,for:fingerprint)
                                 detectedKey = key
                             }
                         case .noMatch:
-                            if FileType.fingerprint(path:path) == fingerprint {
+                            if FileType.snapshot(path:path)?.key == fingerprint {
                                 cache.store("",for:fingerprint)
                                 detectedKey=FileType.contextualUnknown(path:path)
                             }

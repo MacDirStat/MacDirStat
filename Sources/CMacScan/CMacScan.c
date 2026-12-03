@@ -151,21 +151,48 @@ static int ms_text_prefix(const unsigned char *b, size_t n) {
  return 1;
 }
 
-// Bounded opt-in format identification. Never open symlinks, devices, FIFOs,
-// or dataless placeholders. The caller also disables dataless materialization.
-int ms_detect_type(const char *path) {
- struct stat before,after;
- if(lstat(path,&before)!=0 || !S_ISREG(before.st_mode))return -1;
+// Compare the opened object to the original metadata snapshot, including
+// change time (not only mtime) to detect replacements or concurrent writes.
+static int ms_same_regular(const struct stat *a,const struct stat *b) {
+ if(!S_ISREG(a->st_mode)||!S_ISREG(b->st_mode)||
+    a->st_dev!=b->st_dev||a->st_ino!=b->st_ino||a->st_size!=b->st_size||
+    a->st_mode!=b->st_mode||a->st_nlink!=b->st_nlink||
+    a->st_uid!=b->st_uid||a->st_gid!=b->st_gid)return 0;
+#ifdef __APPLE__
+ if(a->st_mtimespec.tv_sec!=b->st_mtimespec.tv_sec||a->st_mtimespec.tv_nsec!=b->st_mtimespec.tv_nsec||
+    a->st_ctimespec.tv_sec!=b->st_ctimespec.tv_sec||a->st_ctimespec.tv_nsec!=b->st_ctimespec.tv_nsec||
+    a->st_birthtimespec.tv_sec!=b->st_birthtimespec.tv_sec||a->st_birthtimespec.tv_nsec!=b->st_birthtimespec.tv_nsec||
+    a->st_gen!=b->st_gen||a->st_flags!=b->st_flags)return 0;
+#else
+ if(a->st_mtim.tv_sec!=b->st_mtim.tv_sec||a->st_mtim.tv_nsec!=b->st_mtim.tv_nsec||
+    a->st_ctim.tv_sec!=b->st_ctim.tv_sec||a->st_ctim.tv_nsec!=b->st_ctim.tv_nsec)return 0;
+#endif
+#ifdef SF_DATALESS
+ if((a->st_flags|b->st_flags)&SF_DATALESS)return 0;
+#endif
+ return 1;
+}
+
+// Bounded, read-only identification. The initial lstat avoids opening known
+// non-regular files; it is NOT authorization to read. A hostile rename can
+// still race open itself on macOS, where there is no regular-file-only flag.
+// O_NOFOLLOW and O_NONBLOCK limit that window; O_NOCTTY prevents acquiring
+// a terminal. All content reads use the verified descriptor, never the path.
+// The Swift caller also disables dataless materialization.
+int ms_detect_type_checked(const char *path,const struct stat *expected) {
+ struct stat before,opened,finished;
+ if(lstat(path,&before)!=0||!S_ISREG(before.st_mode))return -1;
+ if(expected&&!ms_same_regular(expected,&before))return -1;
 #ifdef SF_DATALESS
  if(before.st_flags&SF_DATALESS)return -1;
 #endif
- int fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+ int fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_NOCTTY|O_CLOEXEC);
  if(fd<0)return -1;
- if(fstat(fd,&after)!=0||!S_ISREG(after.st_mode)||after.st_dev!=before.st_dev||after.st_ino!=before.st_ino){close(fd);return -1;}
-#ifdef SF_DATALESS
- if(after.st_flags&SF_DATALESS){close(fd);return -1;}
-#endif
- unsigned char b[512];ssize_t n=pread(fd,b,sizeof(b),0);close(fd);
+ if(fstat(fd,&opened)!=0||!ms_same_regular(&before,&opened)){close(fd);return -1;}
+ unsigned char b[512];ssize_t n=pread(fd,b,sizeof(b),0);
+ int stable=fstat(fd,&finished)==0&&ms_same_regular(&opened,&finished);
+ close(fd);
+ if(!stable)return -1;
  if(n<0)return -1;
  if(n==0)return 1;
  #define HAS(sig,len) (n>=(len)&&memcmp(b,(sig),(len))==0)
@@ -215,7 +242,16 @@ int ms_detect_type(const char *path) {
  if(HAS("\0\0\0\x0cjP  \r\n\x87\n",12))return 42;
  if(HAS("BM",2)&&n>=26&&b[6]==0&&b[7]==0&&b[8]==0&&b[9]==0&&
     (b[14]==12||b[14]==40||b[14]==52||b[14]==56||b[14]==108||b[14]==124)&&b[15]==0&&b[16]==0&&b[17]==0)return 43;
+ if(HAS("GGUF",4))return 44;
+ if(HAS("CDF\x01",4)||HAS("CDF\x02",4)||HAS("CDF\x05",4))return 45;
+ if(HAS("SIMPLE  = ",10)&&n>=80&&b[29]=='T')return 46;
+ if(HAS("LZIP",4)&&n>=6&&b[4]==1)return 47;
+ if(HAS("\x04\x22\x4d\x18",4)&&n>=7)return 48;
+ if(HAS("MThd\0\0\0\x06",8)&&n>=14)return 49;
+ if(HAS("BLENDER",7)&&n>=12&&(b[7]=='_'||b[7]=='-')&&(b[8]=='v'||b[8]=='V'))return 50;
  if(ms_text_prefix(b,(size_t)n))return 29;
  return 0;
  #undef HAS
 }
+
+int ms_detect_type(const char *path){return ms_detect_type_checked(path,NULL);}

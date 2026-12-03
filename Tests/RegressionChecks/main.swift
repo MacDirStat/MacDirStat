@@ -351,3 +351,143 @@ let estimated=try Scanner.scan(root,fractionProgress:{fractions.append($0)})
 precondition(!fractions.isEmpty && fractions.last==1 && fractions.allSatisfy{$0>=0 && $0<=1})
 precondition(zip(fractions,fractions.dropFirst()).allSatisfy{$0.0 <= $0.1})
 print("Estimated progress fixtures passed: monotonic, bounded, complete")
+
+
+// Keep this regression executable usable with standalone macOS Command Line Tools.
+func verifyCompilerIndexGrouping() throws {
+    let dir = fm.temporaryDirectory.appendingPathComponent("index-types-\(UUID().uuidString)")
+    try fm.createDirectory(at:dir,withIntermediateDirectories:true)
+    defer { try? fm.removeItem(at:dir) }
+    let names = [
+        ".build/arm64/release/index/store/v5/records/3K/AXError.h-27CHS5IM2TO3K",
+        ".build/arm64/release/index/store/v5/units/Module.pcm-1ABCD23456EFG",
+        "App.app/Contents/Resources/Index/DataStore/v5/records/5R/Source.m-10W51M2IQK1PD",
+        "DerivedData/Index.noindex/DataStore/v6/units/UnitWithoutSuffix",
+        "ordinary/records/AXError.h-27CHS5IM2TO3K",
+        "ordinary/source.h",
+        "ordinary/document.pdf",
+        "ordinary/Index/store/v5/records-backup/Backup.h-27CHS5IM2TO3K",
+        "ordinary/Index/store/not-a-version/records/Backup.h-27CHS5IM2TO3K"
+    ]
+    for name in names {
+        let url = dir.appendingPathComponent(name)
+        try fm.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try Data(repeating:1,count:100).write(to:url)
+    }
+    for result in [try Scanner.scan(dir),try LegacyScanner.scan(dir)] {
+        let index = FileIndex(root:result.root)
+        let stats = index.stats(.logical)
+        precondition(result.fileCount == names.count && result.root.logical == 900)
+        precondition(stats.first{$0.ext == FileType.compilerIndex}?.count == 4)
+        precondition(stats.first{$0.ext == FileType.compilerIndex}?.bytes == 400)
+        precondition(stats.reduce(0){$0+$1.count} == names.count)
+        precondition(stats.reduce(Int64(0)){$0+$1.bytes} == result.root.logical)
+        precondition(index.search("ext:h-27chs5im2to3k",ext:nil,mode:.logical).count == 4)
+        precondition(index.search("ext:h",ext:nil,mode:.logical).count == 1)
+        precondition(index.queryPage("",ext:nil,mode:.logical,selectedTypeKeys:[FileType.compilerIndex]).total == 4)
+    }
+    let generated = (0..<8000).map { i in
+        Node(parentPath:"/build/index/store/v5/records/AB",name:"Header.h-\(String(i,radix:36))ABCDEF1234",directory:false,logical:2,allocated:2)
+    }
+    let stats = extensionStats(generated,mode:.logical)
+    precondition(stats.count == 1 && stats[0].ext == FileType.compilerIndex)
+    precondition(stats[0].count == 8000 && stats[0].bytes == 16000)
+    print("Compiler index regression passed: 8,000 unique generated suffixes -> 1 category; both scanners, exact suffix searches and totals preserved")
+}
+try verifyCompilerIndexGrouping()
+
+
+// The descriptor must refer to the original regular file, not just a path
+// whose name was checked earlier. Never read a directory, symlink or FIFO.
+func verifyTypeReadSafety() throws {
+    let dir = fm.temporaryDirectory.appendingPathComponent("type-safety-\(UUID().uuidString)")
+    try fm.createDirectory(at:dir,withIntermediateDirectories:true)
+    defer { try? fm.removeItem(at:dir) }
+    let file = dir.appendingPathComponent("document")
+    let replacement = dir.appendingPathComponent("replacement")
+    let link = dir.appendingPathComponent("link")
+    let fifo = dir.appendingPathComponent("fifo")
+    try Data("%PDF-1.7\nbounded fixture".utf8).write(to:file)
+    var expected = stat()
+    precondition(file.path.withCString{lstat($0,&expected)} == 0)
+    precondition(file.path.withCString{ms_detect_type_checked($0,&expected)} == 3)
+    try fm.createSymbolicLink(at:link,withDestinationURL:file)
+    precondition(link.path.withCString{ms_detect_type($0)} == -1)
+    precondition(dir.path.withCString{ms_detect_type($0)} == -1)
+    precondition(fifo.path.withCString{mkfifo($0,0o600)} == 0)
+    precondition(fifo.path.withCString{ms_detect_type($0)} == -1)
+    try Data("%PDF-1.7\nbounded fixture".utf8).write(to:replacement)
+    try fm.removeItem(at:file)
+    try fm.moveItem(at:replacement,to:file)
+    precondition(file.path.withCString{ms_detect_type_checked($0,&expected)} == -1)
+    precondition(file.path.withCString{ms_detect_type($0)} == 3)
+    var updated = stat()
+    precondition(file.path.withCString{lstat($0,&updated)} == 0)
+    try fm.setAttributes([.posixPermissions:0o400],ofItemAtPath:file.path)
+    precondition(file.path.withCString{ms_detect_type_checked($0,&updated)} == -1)
+    print("Type-read security fixtures passed: regular file, stale identity, metadata change, symlink, directory and FIFO")
+}
+try verifyTypeReadSafety()
+
+// Grouping is a presentation layer: it never changes physical bytes or exact suffix search.
+do {
+    let names = ["one.jpg","two.jpeg","board.kicad_mod","model.step","source.pyi","weights.safetensors","foo.zztestrare001","bar.zztestrare002","big.zztestlarge","app.log.2","part.zip.001"]
+    let nodes=names.map { name -> Node in
+        let size:Int64=name=="big.zztestlarge" ? 60_000_000 : (name=="model.step" ? 400_000_000 : 100)
+        return Node(parentPath:"/test",name:name,directory:false,logical:size,allocated:size)
+    }
+    let bytes=nodes.reduce(Int64(0)){$0+$1.logical}
+    let root=Node(parentPath:"/",name:"test",directory:true,logical:bytes,allocated:bytes,children:nodes)
+    let ix=FileIndex(root:root)
+    for mode in [SizeMode.logical,.allocated] {
+        let raw=ix.stats(mode), grouped=ix.groupedStats(mode)
+        precondition(grouped.reduce(0){$0+$1.count}==raw.reduce(0){$0+$1.count})
+        precondition(grouped.reduce(Int64(0)){$0+$1.bytes}==bytes)
+        precondition(grouped.first{$0.ext=="jpeg"}?.count==2)
+        precondition(grouped.first{$0.ext=="step"}?.count==1)
+        precondition(grouped.first{$0.ext=="kicad_mod"}?.count==1)
+        precondition(grouped.first{$0.ext=="safetensors"}?.count==1)
+        precondition(grouped.first{$0.ext=="zztestlarge"}?.count==1)
+        precondition(grouped.first{$0.ext==TypeGrouping.other}?.count==2)
+        precondition(ix.rareMembers(mode).count==2)
+        let rawSelection=ix.rawKeys(for:["jpeg"],mode:mode)
+        precondition(ix.queryPage("",ext:nil,mode:mode,selectedTypeKeys:rawSelection).total==2)
+        let rare=ix.rawKeys(for:[TypeGrouping.other],mode:mode)
+        precondition(ix.queryPage("",ext:nil,mode:mode,selectedTypeKeys:rare).total==2)
+        let child=ix.rawKeys(for:["zztestrare001"],mode:mode)
+        precondition(ix.queryPage("",ext:nil,mode:mode,selectedTypeKeys:child).total==1)
+        precondition(ix.queryPage("ext:jpg",ext:nil,mode:mode).total==1)
+        precondition(ix.queryPage("ext:001",ext:nil,mode:mode).total==1)
+        precondition(ix.queryPage("ext:2",ext:nil,mode:mode).total==1)
+        let palette=TypeColors(stats:grouped,grouping:ix.grouping)
+        precondition(palette.index(for:"jpg")==palette.index(for:"jpeg"))
+        precondition(palette.index(for:"zztestrare001")==palette.index(for:TypeGrouping.other))
+        precondition(ix.queryPage("",ext:nil,mode:mode,selectedTypeKeys:ix.rawKeys(for:["absent"],mode:mode)).total==0)
+    }
+    let generated=Node(parentPath:"/test/Library/Caches/App",name:"asset.1234567890abcdef",directory:false,logical:100,allocated:100)
+    let ordinary=Node(parentPath:"/test/Documents",name:"asset.1234567890abcdef",directory:false,logical:100,allocated:100)
+    precondition(generated.typeKey=="/cache" && ordinary.typeKey=="1234567890abcdef")
+    precondition(generated.ext==ordinary.ext)
+    print("Automatic type grouping passed: aliases, protected engineering formats, rare-group expansion, context, totals, exact filters and palette")
+}
+do {
+    let dir=fm.temporaryDirectory.appendingPathComponent("type-signatures-\(UUID().uuidString)")
+    try fm.createDirectory(at:dir,withIntermediateDirectories:true)
+    defer {try? fm.removeItem(at:dir)}
+    let fits=Array("SIMPLE  =                    T".utf8)+Array(repeating:UInt8(32),count:50)
+    let samples:[(String,[UInt8],String)]=[
+        ("model",Array("GGUF".utf8)+[3,0,0,0],"/gguf"),
+        ("scientific",[67,68,70,2,0,0,0,0],"/netcdf"),
+        ("image",fits,"/fits"),
+        ("archive",Array("LZIP".utf8)+[1,16],"/lzip"),
+        ("compressed",[4,34,77,24,64,64,0],"/lz4"),
+        ("music",[77,84,104,100,0,0,0,6,0,1,0,1,0,96],"/midi"),
+        ("scene",Array("BLENDER-v300".utf8),"/blender")
+    ]
+    for (name,data,_) in samples {try Data(data).write(to:dir.appendingPathComponent(name))}
+    let scan=try Scanner.scan(dir)
+    let ix=FileIndex(root:scan.root)
+    _=ix.identifyUnknownTypes(in:[dir],cache:TypeIdentificationCache(fileURL:dir.appendingPathComponent("test-cache.json")))
+    for (name,_,expected) in samples {precondition(scan.root.files().first{$0.name==name}?.typeKey==expected)}
+    print("Seven new bounded signature fixtures passed")
+}

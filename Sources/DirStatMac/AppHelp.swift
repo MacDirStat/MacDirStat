@@ -16,7 +16,7 @@ struct MacDirStatCommands: Commands {
             Button("MacDirStat Help") { openWindow(id:"macdirstat-help") }
                 .keyboardShortcut("?", modifiers:.command)
             Button("Help on macdirstat.com") { NSWorkspace.shared.open(URL(string:"https://macdirstat.com/help")!) }
-            Button("Report an Issue…") { NSWorkspace.shared.open(URL(string:"https://github.com/emillambert/MacDirStat/issues")!) }
+            Button("Report an Issue…") { NSWorkspace.shared.open(URL(string:"https://github.com/MacDirStat/MacDirStat/issues")!) }
             Button("Support MacDirStat…") { SupportCoordinator.shared.openPayment() }
         }
     }
@@ -41,8 +41,8 @@ struct MacDirStatAboutView: View {
             Divider().padding(.vertical, 8)
             HStack(spacing: 18) {
                 Link("Release Notes", destination: URL(string:"https://macdirstat.com/changelog")!)
-                Link("License", destination: URL(string:"https://github.com/emillambert/MacDirStat/blob/main/LICENSE.md")!)
-                Link("Acknowledgements", destination: URL(string:"https://github.com/emillambert/MacDirStat/blob/main/NOTICE.md")!)
+                Link("License", destination: URL(string:"https://github.com/MacDirStat/MacDirStat/blob/main/LICENSE.md")!)
+                Link("Acknowledgements", destination: URL(string:"https://github.com/MacDirStat/MacDirStat/blob/main/NOTICE.md")!)
             }
             Button("Support MacDirStat") { SupportCoordinator.shared.openPayment() }.buttonStyle(.link)
                 .padding(.top, 7)

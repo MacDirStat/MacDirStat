@@ -1,13 +1,14 @@
 name: Prepare GitHub release
 
 on:
-  push:
-    branches:
-      - release/1.0.0-final
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: Release tag (for example v1.0.1)
+        required: true
+        type: string
       target_sha:
-        description: Exact commit to package for the 1.0.0 release
+        description: Exact public commit to package
         required: true
         type: string
 
@@ -15,24 +16,25 @@ permissions:
   contents: read
 
 concurrency:
-  group: macdirstat-1.0.0-release
+  group: macdirstat-release-${{ inputs.release_tag }}
   cancel-in-progress: false
 
 jobs:
   package:
+    if: github.repository == 'MacDirStat/MacDirStat'
     runs-on: macos-15
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: v1.0.0
-      RELEASE_TITLE: MacDirStat 1.0.0 - Initial release
-      RELEASE_TARGET_SHA: ${{ inputs.target_sha || github.sha }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      RELEASE_TITLE: MacDirStat ${{ inputs.release_tag }}
+      RELEASE_TARGET_SHA: ${{ inputs.target_sha }}
     steps:
       - name: Check out the exact release commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.target_sha || github.sha }}
+          ref: ${{ inputs.target_sha }}
 
       - name: Install packaging dependency
         run: brew install librsvg
@@ -41,7 +43,9 @@ jobs:
         run: |
           set -euo pipefail
           version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$RELEASE_TAG" = "v$version"
+          echo "RELEASE_TITLE=MacDirStat $version" >> "$GITHUB_ENV"
           test "$(git rev-parse HEAD)" = "$RELEASE_TARGET_SHA"
           test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Resources/Info.plist)" = "13.0"
 

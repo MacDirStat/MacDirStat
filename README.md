@@ -1,7 +1,7 @@
 # MacDirStat
 
 [![Website](https://img.shields.io/website?url=https%3A%2F%2Fmacdirstat.com&label=website&style=flat)](https://macdirstat.com)
-[![Build](https://img.shields.io/github/actions/workflow/status/emillambert/MacDirStat/macos.yml?branch=main&label=build&style=flat)](https://github.com/emillambert/MacDirStat/actions/workflows/macos.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/MacDirStat/MacDirStat/macos.yml?branch=main&label=build&style=flat)](https://github.com/MacDirStat/MacDirStat/actions/workflows/macos.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat)](LICENSE.md)
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white&style=flat)
 
@@ -9,7 +9,7 @@ MacDirStat is a disk usage viewer for macOS. Scan a folder and see where its spa
 
 [![MacDirStat showing a disk scan](Resources/Screenshots/MacDirStat.webp)](https://macdirstat.com)
 
-[Website & downloads](https://macdirstat.com) · [Help](https://macdirstat.com/help) · [Source code](https://github.com/emillambert/MacDirStat)
+[Website & downloads](https://macdirstat.com) · [Help](https://macdirstat.com/help) · [Source code](https://github.com/MacDirStat/MacDirStat)
 
 ## Features
 

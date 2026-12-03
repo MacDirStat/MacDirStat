@@ -140,7 +140,11 @@ public struct Node:Identifiable,Sendable {
     func setTypeKeyOverride(_ value:String) {
         storage.typeOverrides.set(value, for: ordinal)
     }
-    public var ext:String{FileType.isInferred(typeKey) ? "":typeKey}
+    // Classification keys and literal filename suffixes are distinct for
+    // contextual categories; exact ext: searches must still find these files.
+    public var ext:String{
+        return Node.fileExtension(name)
+    }
     public var childCount:Int{storage.arena.map{Int($0.record(ordinal).childCount)} ?? storage.legacy!.children.count}
     public func child(at i:Int)->Node{
         if let a=storage.arena{let r=a.record(ordinal);precondition(i>=0&&i<Int(r.childCount));return Node(storage:storage,ordinal:r.childStart+UInt32(i))}

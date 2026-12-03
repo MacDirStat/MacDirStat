@@ -117,4 +117,56 @@ final class CoreTests: XCTestCase {
     }
 
     func testCancellation() throws { XCTAssertThrowsError(try Scanner.scan(FileManager.default.temporaryDirectory, cancelled: { true })) }
+
+    func testCompilerIndexTypesAreGroupedWithoutChangingFileSuffixSearch() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let paths = [
+            ".build/arm64/release/index/store/v5/records/3K/AXError.h-27CHS5IM2TO3K",
+            ".build/arm64/release/index/store/v5/units/Module.pcm-1ABCD23456EFG",
+            "App.app/Contents/Resources/Index/DataStore/v5/records/5R/Source.m-10W51M2IQK1PD",
+            "DerivedData/Index.noindex/DataStore/v6/units/UnitWithoutSuffix",
+            "ordinary/records/AXError.h-27CHS5IM2TO3K",
+            "ordinary/source.h",
+            "ordinary/document.pdf",
+            "ordinary/Index/store/v5/records-backup/Backup.h-27CHS5IM2TO3K",
+            "ordinary/Index/store/not-a-version/records/Backup.h-27CHS5IM2TO3K"
+        ]
+        for path in paths {
+            let url = root.appendingPathComponent(path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(repeating: 1, count: 100).write(to: url)
+        }
+        for result in [try Scanner.scan(root), try LegacyScanner.scan(root)] {
+            let files = result.root.files()
+            XCTAssertEqual(result.fileCount, paths.count)
+            XCTAssertEqual(result.root.logical, Int64(paths.count * 100))
+            let grouped = files.filter { $0.typeKey == FileType.compilerIndex }
+            XCTAssertEqual(grouped.count, 4)
+            let index = FileIndex(root: result.root)
+            let stats = index.stats(.logical)
+            let bucket = try XCTUnwrap(stats.first { $0.ext == FileType.compilerIndex })
+            XCTAssertEqual(bucket.count, 4)
+            XCTAssertEqual(bucket.bytes, 400)
+            XCTAssertEqual(stats.reduce(0) { $0 + $1.count }, paths.count)
+            XCTAssertEqual(stats.reduce(Int64(0)) { $0 + $1.bytes }, result.root.logical)
+            XCTAssertEqual(index.search("ext:h-27chs5im2to3k", ext: nil, mode: .logical).count, 4)
+            XCTAssertEqual(index.search("ext:h", ext: nil, mode: .logical).count, 1)
+            XCTAssertEqual(index.queryPage("", ext: nil, mode: .logical, selectedTypeKeys: [FileType.compilerIndex]).total, 4)
+            XCTAssertTrue(grouped.allSatisfy { !FileType.needsIdentification($0.typeKey) })
+        }
+    }
+
+    func testThousandsOfGeneratedIndexSuffixesProduceOneType() {
+        let nodes = (0..<8000).map { i in
+            Node(parentPath: "/build/index/store/v5/records/AB", name: "Header.h-\(String(i, radix: 36))ABCDEF1234", directory: false, logical: 2, allocated: 2)
+        }
+        let stats = extensionStats(nodes, mode: .logical)
+        XCTAssertEqual(stats.count, 1)
+        XCTAssertEqual(stats.first?.ext, FileType.compilerIndex)
+        XCTAssertEqual(stats.first?.count, 8000)
+        XCTAssertEqual(stats.first?.bytes, 16000)
+    }
 }

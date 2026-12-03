@@ -37,7 +37,7 @@ private final class MacDirStatDelegate: NSObject, NSApplicationDelegate {
 @main struct MacDirStatApp: App {
     @NSApplicationDelegateAdaptor(MacDirStatDelegate.self) private var appDelegate
     var body: some Scene {
-        WindowGroup("MacDirStat") { ContentView().frame(minWidth: 900, minHeight: 620) }
+        WindowGroup(Bundle.main.bundleIdentifier == "local.dirstat.mac.dev" ? "MacDirStat Dev" : "MacDirStat") { ContentView().frame(minWidth: 900, minHeight: 620) }
             .defaultSize(width: 1250, height: 850)
             .windowToolbarStyle(.unified)
             .commands { MacDirStatCommands() }
@@ -114,7 +114,7 @@ struct ContentView: View {
     @State private var trashTarget:TrashBatch?
     @State private var trashInProgress=false
     @State private var trashNotice:String?
-    private var stats: [ExtensionStat] { index?.stats(mode) ?? [] }
+    private var stats: [ExtensionStat] { index?.groupedStats(mode) ?? [] }
     var body: some View {
         VStack(spacing:0) {
             if let root=result?.root {
@@ -207,17 +207,17 @@ struct ContentView: View {
                     .progressViewStyle(.linear).controlSize(.small).frame(width:72)
                 Text("\(typeProcessed.formatted()) / \(typeTotal.formatted())")
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                    .help("Automatically inspecting unknown local files in the background. \(typeIdentified.formatted()) file types identified so far. The scan is complete and remains usable.")
+                    .help("Automatically inspecting unknown local files in the background. \(typeIdentified.formatted()) files identified so far. The scan is complete and remains usable.")
             }
                 if !selectedTypes.isEmpty{
                     Button("Clear"){selectedTypes=[]}.controlSize(.small)
                 }
             }.padding(.horizontal,12).padding(.vertical,8)
-            NativeTypesTable(stats:stats,selection:selectedTypes,total:root.bytes(mode),palette:typeColors,onSelect:{selectedTypes=$0})
+            NativeTypesTable(stats:stats,rareMembers:index?.rareMembers(mode) ?? [],selection:selectedTypes,total:root.bytes(mode),palette:typeColors,onSelect:{selectedTypes=$0})
             HStack{
                 Text(selectedTypes.isEmpty ? "\(stats.count.formatted()) types":"\(selectedTypes.count) types selected").foregroundStyle(.secondary)
                 Spacer()
-                Text("⌘-click to select multiple").foregroundStyle(.tertiary)
+                Text(index?.rareMembers(mode).isEmpty == false ? "Double-click Other to expand" : "⌘-click to select multiple").foregroundStyle(.tertiary)
             }.font(.caption).padding(8)
         }.frame(minWidth:300,idealWidth:370)
     }
@@ -227,7 +227,7 @@ struct ContentView: View {
                 Label("Treemap",systemImage:"chart.treemap").font(.headline)
                 Spacer(minLength:4)
             }.padding(8)
-            MapView(root:root,mode:mode,selected:selected,selectedTypes:selectedTypes,generation:generation,palette:typeColors){n in
+            MapView(root:root,mode:mode,selected:selected,selectedTypes:index?.rawKeys(for:selectedTypes,mode:mode) ?? [],generation:generation,palette:typeColors){n in
                 selectedNodes=[n];selectedTypes=[];query="";listMode="Folders"
                 var u=n.url.deletingLastPathComponent()
                 while u.path != "/" && (u.path==root.id || u.path.hasPrefix(root.id+"/")){
@@ -254,6 +254,7 @@ struct ContentView: View {
             Button{scan(FileManager.default.homeDirectoryForCurrentUser)}label:{Label("Home Folder",systemImage:"house")}
             Button{chooseKnown(.downloadsDirectory)}label:{Label("Downloads",systemImage:"arrow.down.circle")}
             Button{chooseKnown(.documentDirectory)}label:{Label("Documents",systemImage:"doc")}
+            Button{chooseKnown(.applicationDirectory,domain:.localDomainMask)}label:{Label("Applications",systemImage:"square.grid.2x2")}
             Button{chooseKnown(.desktopDirectory)}label:{Label("Desktop",systemImage:"desktopcomputer")}
             Divider()
             Button{scan(dataURL)}label:{Label("\(startupVolumeName) — User Data",systemImage:"internaldrive")}
@@ -267,13 +268,13 @@ struct ContentView: View {
             }
         }
     }
-    private func chooseKnown(_ directory:FileManager.SearchPathDirectory){
-        if let url=FileManager.default.urls(for:directory,in:.userDomainMask).first{scan(url)}
+    private func chooseKnown(_ directory:FileManager.SearchPathDirectory,domain:FileManager.SearchPathDomainMask = .userDomainMask){
+        if let url=FileManager.default.urls(for:directory,in:domain).first{scan(url)}
     }
     @ToolbarContentBuilder private func nativeToolbar()->some ToolbarContent{
         ToolbarItem(placement:.navigation){
             Menu{scanDestinations}label:{Label("Scan Folders",systemImage:"folder")}
-                .accessibilityLabel("Scan Folder").help("Choose one or more folders, Home, Downloads or a disk").disabled(trashInProgress)
+                .accessibilityLabel("Scan Folder").help("Choose folders, common locations or a disk").disabled(trashInProgress)
         }
         ToolbarItemGroup(placement:.automatic){
             Button{if !activeScanRoots.isEmpty{scan(activeScanRoots,keepWatch:true)}}label:{Label("Refresh",systemImage:"arrow.clockwise")}
@@ -326,6 +327,8 @@ struct ContentView: View {
                     }.controlSize(.large)
                     HStack(spacing:16){
                         Button("Home"){scan(FileManager.default.homeDirectoryForCurrentUser)}
+                        Button("Applications"){chooseKnown(.applicationDirectory,domain:.localDomainMask)}
+                        Button("Documents"){chooseKnown(.documentDirectory)}
                         Button("Downloads"){chooseKnown(.downloadsDirectory)}
                     }.buttonStyle(.link).font(.subheadline)
                 }
@@ -400,7 +403,7 @@ struct ContentView: View {
         if reset{page=0}
         guard let index,filtered else {searchRows=RowSnapshot([]);searching=false;totalMatches=0;return}
         let flag=CancelFlag();searchToken=flag;searching=true
-        let q=query,e=selectedTypes,m=mode,offset=page*pageSize
+        let q=query,e=index.rawKeys(for:selectedTypes,mode:mode),m=mode,offset=page*pageSize
         searchRows=RowSnapshot([]);selectedNodes=[]
         let delay = q.isEmpty ? 0.0:(index.count<100000 ? 0.035:0.12)
         DispatchQueue.global(qos:.userInitiated).asyncAfter(deadline:.now()+delay){
@@ -500,7 +503,7 @@ struct ContentView: View {
                     if flag.cancelled(){throw CancellationError()}
                     DispatchQueue.main.async{if token === flag {counter=r.fileCount;preparingResults=true}}
                     let newIndex=FileIndex(root:r.root)
-                    let initialColors=TypeColors(stats:newIndex.stats(mode))
+                    let initialColors=TypeColors(stats:newIndex.groupedStats(mode),grouping:newIndex.grouping)
                     let capacity = VolumeScanCapacity.read(for: roots)
                     if flag.cancelled(){throw CancellationError()}
                     DispatchQueue.main.async{
@@ -527,7 +530,7 @@ struct ContentView: View {
                                 typeIdentified = max(typeIdentified,identified)
                                 identifyingTypes = total > 0 && typeProcessed < total
                                 if total > 0 && processed >= total && identified > 0 {
-                                    typeColors=TypeColors(stats:newIndex.stats(mode))
+                                    typeColors=TypeColors(stats:newIndex.groupedStats(mode),grouping:newIndex.grouping)
                                     generation = UUID()
                                     scheduleSearch()
                                     auditRecord("type-identification completed candidates=\(total) identified=\(identified)")

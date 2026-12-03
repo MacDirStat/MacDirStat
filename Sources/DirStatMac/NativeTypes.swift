@@ -4,6 +4,7 @@ import DirStatCore
 
 struct NativeTypesTable:NSViewRepresentable {
     let stats:[ExtensionStat]
+    let rareMembers:[ExtensionStat]
     let selection:Set<String>
     let total:Int64
     let palette:TypeColors
@@ -27,6 +28,7 @@ struct NativeTypesTable:NSViewRepresentable {
         }
         table.sortDescriptors=[NSSortDescriptor(key:"size",ascending:false)]
         table.delegate=context.coordinator;table.dataSource=context.coordinator
+        table.target=context.coordinator;table.doubleAction=#selector(Coordinator.toggleGroup(_:))
         scroll.documentView=table;scroll.hasVerticalScroller=true;scroll.hasHorizontalScroller=true;scroll.autohidesScrollers=true
         context.coordinator.table=table
         context.coordinator.update(self,force:true)
@@ -39,6 +41,12 @@ struct NativeTypesTable:NSViewRepresentable {
         private var source:[ExtensionStat]=[]
         private(set) var rows:[ExtensionStat]=[]
         private var updating=false
+        private var expanded=false
+        private var memberKeys:Set<String>=[]
+        @objc func toggleGroup(_ sender:NSTableView) {
+            guard rows.indices.contains(sender.clickedRow),rows[sender.clickedRow].ext==TypeGrouping.other else{return}
+            expanded.toggle();updating=true;defer{updating=false};reload();applySelection()
+        }
         init(_ p:NativeTypesTable){parent=p}
         private func reload() {
             guard let table else{return}
@@ -56,6 +64,9 @@ struct NativeTypesTable:NSViewRepresentable {
                 }
                 return a.ext.localizedStandardCompare(b.ext) == .orderedAscending
             }
+            if expanded,let i=rows.firstIndex(where:{$0.ext==TypeGrouping.other}) {
+                rows.insert(contentsOf:parent.rareMembers,at:i+1)
+            }
             table.reloadData()
         }
         private func applySelection() {
@@ -64,8 +75,9 @@ struct NativeTypesTable:NSViewRepresentable {
             if indices != table.selectedRowIndexes {table.selectRowIndexes(indices,byExtendingSelection:false)}
         }
         func update(_ value:NativeTypesTable,force:Bool=false) {
-            let changed=force || parent.palette != value.palette || source.count != value.stats.count || parent.total != value.total || !zip(source,value.stats).allSatisfy{$0.ext==$1.ext && $0.bytes==$1.bytes && $0.count==$1.count}
+            let changed=force || parent.rareMembers.count != value.rareMembers.count || !zip(parent.rareMembers,value.rareMembers).allSatisfy{$0.ext==$1.ext && $0.bytes==$1.bytes && $0.count==$1.count} || parent.palette != value.palette || source.count != value.stats.count || parent.total != value.total || !zip(source,value.stats).allSatisfy{$0.ext==$1.ext && $0.bytes==$1.bytes && $0.count==$1.count}
             parent=value
+            if changed {memberKeys=Set(value.rareMembers.map(\.ext))}
             updating=true;defer{updating=false}
             if changed{source=value.stats;reload()}
             applySelection()
@@ -86,7 +98,7 @@ struct NativeTypesTable:NSViewRepresentable {
                     NSLayoutConstraint.activate([swatch.leadingAnchor.constraint(equalTo:cell.leadingAnchor,constant:3),swatch.centerYAnchor.constraint(equalTo:cell.centerYAnchor),swatch.widthAnchor.constraint(equalToConstant:13),swatch.heightAnchor.constraint(equalToConstant:13),label.leadingAnchor.constraint(equalTo:swatch.trailingAnchor,constant:5),label.trailingAnchor.constraint(equalTo:cell.trailingAnchor,constant:-2),label.centerYAnchor.constraint(equalTo:cell.centerYAnchor)])
                 }
                 cell.imageView?.contentTintColor=NSColor(MacDirStatPalette.color(at:parent.palette.index(for:stat.ext)))
-                cell.textField?.stringValue=FileType.label(stat.ext)
+                cell.textField?.stringValue=stat.ext==TypeGrouping.other ? (expanded ? "▾ " : "▸ ")+FileType.label(stat.ext) : (expanded && memberKeys.contains(stat.ext) ? "    "+FileType.label(stat.ext) : FileType.label(stat.ext))
                 cell.toolTip=FileType.description(stat.ext)
                 return cell
             }

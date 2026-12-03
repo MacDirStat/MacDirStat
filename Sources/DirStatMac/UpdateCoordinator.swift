@@ -10,7 +10,7 @@ final class UpdateCoordinator {
     private let lastAttemptKey = "MacDirStat.updateLastAttempt"
     private let skippedKey = "MacDirStat.updateSkippedVersion"
     private let laterKey = "MacDirStat.updateRemindAfter"
-    private let repository = "emillambert/MacDirStat"
+    private let repository = "MacDirStat/MacDirStat"
     private var checking = false
     private var timer: Timer?
     private var busyViews = Set<UUID>()

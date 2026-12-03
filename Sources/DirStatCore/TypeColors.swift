@@ -17,14 +17,17 @@ public struct TypeColors: Sendable, Equatable {
     ]
     public static let hex = primary+secondary+[0x929292,0x626262]
     private let ranks:[String:Int]
-    public init(stats:[ExtensionStat]=[]) {
+    private let grouping:TypeGrouping?
+    public init(stats:[ExtensionStat]=[],grouping:TypeGrouping?=nil) {
+        self.grouping=grouping
         let sorted=stats.filter{$0.bytes>0 && !Self.neutral($0.ext)}.sorted {
             $0.bytes == $1.bytes ? $0.ext < $1.ext : $0.bytes > $1.bytes
         }
         ranks=Dictionary(uniqueKeysWithValues:sorted.prefix(Self.primary.count).enumerated().map{($0.element.ext,$0.offset)})
     }
-    private static func neutral(_ key:String)->Bool {key.isEmpty || key==FileType.unknown || key=="/empty"}
-    public func index(for key:String)->Int {
+    private static func neutral(_ key:String)->Bool {key.isEmpty || key==FileType.unknown || key=="/empty" || key==TypeGrouping.other}
+    public func index(for rawKey:String)->Int {
+        let key=grouping?.key(rawKey) ?? rawKey
         if key=="/empty"{return Self.hex.count-1}
         if Self.neutral(key){return Self.hex.count-2}
         if let rank=ranks[key]{return rank}

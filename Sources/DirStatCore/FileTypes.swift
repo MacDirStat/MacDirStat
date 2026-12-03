@@ -22,12 +22,13 @@ public enum FileType {
         "/bzip", "/xz", "/tar", "/webp", "/wave", "/media", "/ogg",
         "/flac", "/mp3", "/7z", "/zstd", "/rar", "/gitpack", "/font",
         "/xml", "/text", "/jimage", "/dyld-cache", "/java-class", "/sqlite-wal", "/sqlite-journal",
-        "/tiff", "/wasm", "/ar", "/psd", "/parquet", "/numpy", "/hdf5", "/jpeg2000", "/bmp"
+        "/tiff", "/wasm", "/ar", "/psd", "/parquet", "/numpy", "/hdf5", "/jpeg2000", "/bmp", "/gguf", "/netcdf", "/fits", "/lzip", "/lz4", "/midi", "/blender"
     ]
 
     // A slash cannot occur in a filename extension, so these keys never collide
     // with literal suffixes. Keep ext: searches tied to actual filename suffixes.
     public static let unknown="/unknown"
+    public static let compilerIndex="/compiler-index"
     public static func isInferred(_ key:String)->Bool{key.hasPrefix("/")}
     public static func label(_ key:String)->String{
         if !isInferred(key){return key.isEmpty ? "Unknown type":"."+key}
@@ -45,6 +46,10 @@ public enum FileType {
         case "/lock":return "Lock files"
         case "/git":return "Git object data"
         case "/cache":return "Cache files (by location)"
+        case compilerIndex:return "Compiler index data"
+        case TypeGrouping.other:return "Other unrecognised types"
+        case "/split-archive":return "Split archive parts"
+        case "/rotated-log":return "Rotated log files"
         case "/sqlite":return "SQLite database"
         case "/pdf":return "PDF document"
         case "/png":return "PNG image"
@@ -85,6 +90,13 @@ public enum FileType {
         case "/hdf5":return "HDF5 data"
         case "/jpeg2000":return "JPEG 2000 image"
         case "/bmp":return "Bitmap image"
+        case "/gguf":return "GGUF model"
+        case "/netcdf":return "NetCDF data"
+        case "/fits":return "FITS data"
+        case "/lzip":return "Lzip archive"
+        case "/lz4":return "LZ4 data"
+        case "/midi":return "MIDI audio"
+        case "/blender":return "Blender project"
         case "/browser-cache":return "Browser cache data (by location)"
         case "/browser-blob":return "Browser blobs (by location)"
         case "/package-cache":return "Package cache data (by location)"
@@ -92,6 +104,8 @@ public enum FileType {
         }
     }
     public static func description(_ key:String)->String {
+        if key == TypeGrouping.other{return "Unregistered, low-volume suffixes; double-click to expand"}
+        if key == compilerIndex{return "Compiler indexing records and units (by location)"}
         if isInferred(key){return label(key)}
         #if canImport(UniformTypeIdentifiers)
         if let t=UTType(filenameExtension:key),!t.isDynamic,let name=t.localizedDescription{return name}
@@ -105,21 +119,29 @@ public enum FileType {
         signatureKeys.contains(key) && !key.isEmpty
     }
 
-    static func fingerprint(path:String)->String? {
+    struct Snapshot {
+        let metadata: stat
+        let key: String
+    }
+
+    static func snapshot(path:String)->Snapshot? {
         var info = stat()
         let status = path.withCString { lstat($0, &info) }
         guard status == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { return nil }
         #if canImport(Darwin)
-        let seconds = info.st_mtimespec.tv_sec
-        let nanoseconds = info.st_mtimespec.tv_nsec
+        let modified = "\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec)"
+        let changed = "\(info.st_ctimespec.tv_sec):\(info.st_ctimespec.tv_nsec)"
+        let created = "\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec):\(info.st_gen):\(info.st_flags)"
         #else
-        let seconds = info.st_mtim.tv_sec
-        let nanoseconds = info.st_mtim.tv_nsec
+        let modified = "\(info.st_mtim.tv_sec):\(info.st_mtim.tv_nsec)"
+        let changed = "\(info.st_ctim.tv_sec):\(info.st_ctim.tv_nsec)"
+        let created = ""
         #endif
-        return "v3:\(info.st_dev):\(info.st_ino):\(info.st_size):\(seconds):\(nanoseconds)"
+        let key = "v5:\(info.st_dev):\(info.st_ino):\(info.st_size):\(info.st_mode):\(info.st_nlink):\(info.st_uid):\(info.st_gid):\(modified):\(changed):\(created)"
+        return Snapshot(metadata:info,key:key)
     }
 
-    static func detect(path:String)->FileTypeDetection {
+    static func detect(path:String,expected:Snapshot)->FileTypeDetection {
         #if canImport(Darwin)
         let previousPolicy = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
         guard setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES,
@@ -133,7 +155,9 @@ public enum FileType {
             }
         }
         #endif
-        let code = path.withCString { ms_detect_type($0) }
+        let code = withUnsafePointer(to: expected.metadata) { metadata in
+            path.withCString { ms_detect_type_checked($0, metadata) }
+        }
         if code < 0 { return .inaccessible }
         if code == 0 { return .noMatch }
         guard Int(code) < signatureKeys.count else { return .noMatch }
@@ -153,9 +177,45 @@ public enum FileType {
         return nil
     }
 
+    /// Clang/Swift index stores put per-source records and compilation units in
+    /// index/store/vN or Index/DataStore/vN. Their suffixes contain generated
+    /// identifiers, not file formats. Match the directory layout, not hash-like
+    /// filenames alone, to preserve legitimate uncommon extensions elsewhere.
+    static func isCompilerIndexStore(_ parent:String)->Bool {
+        guard parent.contains("/records") || parent.contains("/units") else{return false}
+        let parts=parent.split(separator:"/")
+        guard parts.count>=4 else{return false}
+        for i in 0...(parts.count-4) {
+            let index=parts[i].lowercased(), store=parts[i+1].lowercased()
+            guard index=="index" || index=="index.noindex" else{continue}
+            guard store=="store" || store=="datastore" else{continue}
+            let version=parts[i+2]
+            guard version.first=="v", version.count>1, version.dropFirst().utf8.allSatisfy({$0>=48 && $0<=57}) else{continue}
+            let category=parts[i+3]
+            if category=="records" || category=="units"{return true}
+        }
+        return false
+    }
+
     static func classify(name:String,parent:String,mode:UInt32,logical:Int64)->String {
+        if isCompilerIndexStore(parent){return compilerIndex}
         let ext=Node.fileExtension(name)
-        if !ext.isEmpty{return ext}
+        if !ext.isEmpty {
+            // Restrict inference to known storage structures; never classify a
+            // legitimate format solely because its suffix resembles a hash.
+            let numeric=ext.utf8.allSatisfy{$0>=48 && $0<=57}
+            let hex=ext.utf8.count>=8 && ext.utf8.allSatisfy{($0>=48 && $0<=57) || ($0>=97 && $0<=102)}
+            let token=ext.utf8.count>=12 && ext.utf8.allSatisfy{($0>=48 && $0<=57) || ($0>=97 && $0<=122) || $0==45 || $0==95} && ext.utf8.contains{$0>=48 && $0<=57}
+            if numeric || hex || token {
+                let p=parent.lowercased(), lower=name.lowercased()
+                if numeric && [".7z.",".zip.",".rar."].contains(where:{lower.contains($0)}){return "/split-archive"}
+                if numeric && lower.contains(".log."){return "/rotated-log"}
+                if p.contains("/var/db/uuidtext/") || p.hasSuffix("/var/db/uuidtext"){return "/uuidtext"}
+                if let key=contextualUnknown(path:p+"/"+lower){return key}
+                if p.contains("/library/caches/") || p.hasSuffix("/library/caches") || p.contains("/.cache/") || p.hasSuffix("/.cache"){return "/cache"}
+            }
+            return ext
+        }
         if logical==0{return "/empty"}
         let lower=name.lowercased()
         let p=parent.lowercased()

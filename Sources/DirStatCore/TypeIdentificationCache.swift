@@ -20,7 +20,7 @@ public final class TypeIdentificationCache: @unchecked Sendable {
         } else {
             let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
                 ?? FileManager.default.temporaryDirectory
-            self.fileURL = base.appendingPathComponent("MacDirStat", isDirectory: true)
+            self.fileURL = base.appendingPathComponent(Bundle.main.bundleIdentifier == "local.dirstat.mac.dev" ? "MacDirStat Dev" : "MacDirStat", isDirectory: true)
                 .appendingPathComponent("type-identification-v3.json")
         }
     }
@@ -55,7 +55,7 @@ public final class TypeIdentificationCache: @unchecked Sendable {
                                                     withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            let data = try encoder.encode(Snapshot(version: 1, entries: entries))
+            let data = try encoder.encode(Snapshot(version: 2, entries: entries))
             try data.write(to: fileURL, options: .atomic)
             dirty = false
         } catch {
@@ -68,7 +68,7 @@ public final class TypeIdentificationCache: @unchecked Sendable {
         loaded = true
         guard let data = try? Data(contentsOf: fileURL),
               let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == 1 else { return }
+              snapshot.version == 2 else { return }
         entries = snapshot.entries
         if entries.count > maximumEntries {
             var trimmed:[String:String] = [:]
