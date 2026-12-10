@@ -21,7 +21,23 @@ ARM="$(swift build --disable-sandbox -c release --triple arm64-apple-macosx13.0 
 INTEL="$(swift build --disable-sandbox -c release --triple x86_64-apple-macosx13.0 --scratch-path .build-intel --show-bin-path)/MacDirStat"
 APP="$STAGE/MacDirStat.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-lipo -create "$ARM" "$INTEL" -output "$APP/Contents/MacOS/MacDirStat"
+
+# SwiftPM can add absolute search paths to its toolchain. Remove build-machine
+# paths from each architecture before combining and signing the executable.
+stage_executable() {
+    local source="$1" staged="$2" load_commands search_path
+    cp "$source" "$staged"
+    load_commands="$(otool -l "$staged")"
+    while IFS= read -r search_path; do
+        case "$search_path" in
+            /usr/lib/*|/System/Library/*) ;;
+            /*) install_name_tool -delete_rpath "$search_path" "$staged" ;;
+        esac
+    done < <(awk '/cmd LC_RPATH$/ { getline; getline; sub(/^[[:space:]]*path /, ""); sub(/ \(offset [0-9]+\)$/, ""); print }' <<< "$load_commands")
+}
+stage_executable "$ARM" "$STAGE/MacDirStat-arm64"
+stage_executable "$INTEL" "$STAGE/MacDirStat-x86_64"
+lipo -create "$STAGE/MacDirStat-arm64" "$STAGE/MacDirStat-x86_64" -output "$APP/Contents/MacOS/MacDirStat"
 chmod 755 "$APP/Contents/MacOS/MacDirStat"
 cp Resources/Info.plist "$APP/Contents/"
 cp LICENSE.md NOTICE.md CHANGELOG.md "$APP/Contents/Resources/"
