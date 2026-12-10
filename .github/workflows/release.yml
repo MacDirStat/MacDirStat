@@ -99,7 +99,9 @@ jobs:
         run: |
           set -euo pipefail
           account=macdirstat-release
-          sparkle_bin=.build/artifacts/dirstatmac/Sparkle/bin
+          key_tool="$(find .build -type f -name generate_keys -perm -111 -print -quit)"
+          test -n "$key_tool" || { echo "Sparkle signing tools were not found in the build cache." >&2; exit 1; }
+          sparkle_bin="$(dirname "$key_tool")"
           test -n "$SPARKLE_PRIVATE_KEY" || { echo "Configure the Sparkle signing secret first." >&2; exit 1; }
           umask 077
           key_file="$(mktemp)"
