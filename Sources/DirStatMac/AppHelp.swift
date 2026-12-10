@@ -11,6 +11,7 @@ struct MacDirStatCommands: Commands {
             Divider()
             Button("Check for Updates…") { UpdateCoordinator.shared.check(manual: true) }
             Toggle("Automatically Check for Updates", isOn: $automaticUpdates)
+                .onChange(of: automaticUpdates) { _ in UpdateCoordinator.shared.preferenceChanged() }
         }
         CommandGroup(replacing: .help) {
             Button("MacDirStat Help") { openWindow(id:"macdirstat-help") }

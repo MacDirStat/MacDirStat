@@ -36,8 +36,12 @@ jobs:
         with:
           ref: ${{ inputs.target_sha }}
 
-      - name: Install packaging dependency
-        run: brew install librsvg
+      - name: Install packaging dependencies
+        run: |
+          brew install librsvg
+          python3 -m venv "$RUNNER_TEMP/dmgbuild-venv"
+          "$RUNNER_TEMP/dmgbuild-venv/bin/python" -m pip install -r requirements-packaging.txt
+          echo "$RUNNER_TEMP/dmgbuild-venv/bin" >> "$GITHUB_PATH"
 
       - name: Validate release version and source commit
         run: |
@@ -89,29 +93,20 @@ jobs:
           codesign --verify --strict --all-architectures "$app"
           echo "Verified universal app architectures: $architectures"
 
-      - name: Prepare release notes
+      - name: Sign the update archive and generate the appcast
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          python3 - "$RELEASE_TAG" <<'PY'
-          import re, sys
-          from pathlib import Path
-
-          version = sys.argv[1].removeprefix("v")
-          changelog = Path("CHANGELOG.md").read_text()
-          match = re.search(
-              r"^## " + re.escape(version) + r"[^\n]*\n(.*?)(?=^## |\Z)",
-              changelog,
-              re.M | re.S,
-          )
-          if not match:
-              raise SystemExit(f"Missing CHANGELOG.md section for {version}")
-          notes = match.group(1).strip()
-          notes += (
-              "\n\nThe download is not notarized. macOS may show a first-launch "
-              "security warning; see the installation help before opening the app.\n"
-          )
-          Path("/tmp/macdirstat-release-notes.md").write_text(notes)
-          PY
+          account=macdirstat-release
+          sparkle_bin=.build/artifacts/dirstatmac/Sparkle/bin
+          test -n "$SPARKLE_PRIVATE_KEY" || { echo "Configure the Sparkle signing secret first." >&2; exit 1; }
+          umask 077
+          key_file="$(mktemp)"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$SPARKLE_PRIVATE_KEY" > "$key_file"
+          "$sparkle_bin/generate_keys" --account "$account" -f "$key_file"
+          python3 scripts/prepare-release-metadata.py --sparkle-bin "$sparkle_bin" --key-account "$account"
 
       - name: Replace the stale draft and create the verified release draft
         run: |
@@ -131,10 +126,11 @@ jobs:
             "$dir/MacDirStat-$version-universal.zip" \
             "$dir/MacDirStat-$version-source.zip" \
             "$dir/SHA256SUMS.txt" \
+            "$dir/appcast.xml" \
             --target "$RELEASE_TARGET_SHA" \
             --draft \
             --title "$RELEASE_TITLE" \
-            --notes-file /tmp/macdirstat-release-notes.md
+            --notes-file "$dir/release-notes.md"
 
       - name: Verify draft metadata and uploaded assets
         run: |
@@ -159,6 +155,7 @@ jobs:
               f"MacDirStat-{tag.removeprefix('v')}-universal.zip",
               f"MacDirStat-{tag.removeprefix('v')}-source.zip",
               "SHA256SUMS.txt",
+              "appcast.xml",
           }
           assets = release.get("assets", [])
           actual = {asset["name"] for asset in assets}

@@ -33,7 +33,7 @@ Full Disk Access is optional and is not requested when the app starts. MacDirSta
 
 ## Build from source
 
-Requires macOS, Swift 5.9 or later, Python 3 and librsvg. Xcode or the Xcode Command Line Tools can build the app.
+Requires macOS, Swift 5.9 or later, Python 3 and librsvg. Xcode or the Xcode Command Line Tools can build the app. Packaging a release DMG also requires `dmgbuild` from `requirements-packaging.txt`.
 
 ~~~sh
 brew install librsvg
@@ -47,6 +47,16 @@ Run the tests with the full Xcode toolchain:
 swift test --disable-sandbox
 swift run --disable-sandbox RegressionChecks
 bash Tests/Safety/run-trash-safety.sh
+~~~
+
+## Package a release DMG
+
+The installer uses a Finder window layout and background created with `dmgbuild`:
+
+~~~sh
+python3 -m venv .build/dmgbuild-venv
+.build/dmgbuild-venv/bin/python -m pip install -r requirements-packaging.txt
+PATH="$PWD/.build/dmgbuild-venv/bin:$PATH" ./scripts/package-release.sh
 ~~~
 
 ## Development benchmarks

@@ -1,6 +1,6 @@
 import Foundation
 
-public struct UpdateVersion: Comparable, Equatable {
+public struct UpdateVersion: Comparable, Equatable, Sendable {
     public let major: Int
     public let minor: Int
     public let patch: Int
@@ -24,8 +24,8 @@ public struct UpdateVersion: Comparable, Equatable {
     }
 }
 
-public struct UpdateRelease: Decodable {
-    public struct Asset: Decodable { public let name: String; public let size: Int }
+public struct UpdateRelease: Decodable, Sendable {
+    public struct Asset: Decodable, Sendable { public let name: String; public let size: Int }
     public let tag_name: String
     public let draft: Bool
     public let prerelease: Bool
@@ -40,6 +40,14 @@ public struct UpdateRelease: Decodable {
     }
 }
 public enum UpdatePolicy {
+    // Display the complete published release notes, without rewriting or truncating them.
+    public static func releaseNotesText(_ body: String?) -> String {
+        guard let body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "See the release page for details."
+        }
+        return body
+    }
+
     public static let interval: TimeInterval = 86400
     public static func shouldCheck(enabled: Bool, lastAttempt: Date?, now: Date) -> Bool {
         enabled && (lastAttempt.map { now.timeIntervalSince($0) >= interval || now < $0 } ?? true)

@@ -7,7 +7,12 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - run: brew install librsvg
+      - name: Install packaging dependencies
+        run: |
+          brew install librsvg
+          python3 -m venv "$RUNNER_TEMP/dmgbuild-venv"
+          "$RUNNER_TEMP/dmgbuild-venv/bin/python" -m pip install -r requirements-packaging.txt
+          echo "$RUNNER_TEMP/dmgbuild-venv/bin" >> "$GITHUB_PATH"
       - name: Run XCTest suite
         run: swift test --disable-sandbox
       - name: Run filesystem regression checks

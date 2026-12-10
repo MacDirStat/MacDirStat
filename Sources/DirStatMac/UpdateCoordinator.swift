@@ -1,8 +1,10 @@
 import AppKit
 import Foundation
 import DirStatCore
+import Sparkle
 
-// Notifications only: no downloaded code is executed or installed by this class.
+// Signed installations are delegated to Sparkle; legacy notification-only builds remain safe.
+@MainActor
 final class UpdateCoordinator {
     static let shared = UpdateCoordinator()
     static let enabledKey = "MacDirStat.automaticUpdateChecks"
@@ -11,6 +13,9 @@ final class UpdateCoordinator {
     private let skippedKey = "MacDirStat.updateSkippedVersion"
     private let laterKey = "MacDirStat.updateRemindAfter"
     private let repository = "MacDirStat/MacDirStat"
+    private var signedUpdater: SPUUpdater?
+    private var signedDriver: SignedUpdateDriver?
+    private var checkedSignedConfiguration = false
     private var checking = false
     private var timer: Timer?
     private var busyViews = Set<UUID>()
@@ -20,11 +25,48 @@ final class UpdateCoordinator {
     private var current: UpdateVersion? {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).flatMap(UpdateVersion.init)
     }
+    private var signedConfigurationRequested: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil ||
+        Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil
+    }
+    private var signedConfigurationPresent: Bool {
+        guard let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
+              let data = Data(base64Encoded: key), data.count == 32,
+              let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String,
+              let url = URL(string: feed),
+              (Bundle.main.object(forInfoDictionaryKey: "SUVerifyUpdateBeforeExtraction") as? Bool) == true else { return false }
+        // Only HTTPS in distributed builds; a dedicated local test bundle can use loopback.
+        return (url.absoluteString == "https://github.com/MacDirStat/MacDirStat/releases/latest/download/appcast.xml" && Bundle.main.bundleIdentifier == "local.dirstat.mac") ||
+            (Bundle.main.bundleIdentifier == "local.dirstat.mac.updatertest" && url.scheme == "http" && url.host == "127.0.0.1")
+    }
+    private func configureSignedUpdater() {
+        guard !checkedSignedConfiguration else { return }
+        checkedSignedConfiguration = true
+        guard signedConfigurationPresent else { return }
+        let driver = SignedUpdateDriver(host: .main, isBusy: { [weak self] in !(self?.busyViews.isEmpty ?? true) })
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: nil)
+        updater.automaticallyChecksForUpdates = enabled
+        updater.automaticallyDownloadsUpdates = false
+        do {
+            try updater.start()
+            signedDriver = driver
+            signedUpdater = updater
+        } catch {
+            NSLog("MacDirStat signed updater configuration failed: %@", error.localizedDescription)
+        }
+    }
+    func preferenceChanged() {
+        signedUpdater?.automaticallyChecksForUpdates = enabled
+    }
     func start() {
+        configureSignedUpdater()
+        if signedUpdater != nil { return }
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            self?.check(manual: false)
-            self?.presentIfIdle()
+            Task { @MainActor [weak self] in
+                self?.check(manual: false)
+                self?.presentIfIdle()
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.check(manual: false) }
     }
@@ -33,6 +75,16 @@ final class UpdateCoordinator {
         if !busy { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.presentIfIdle() } }
     }
     func check(manual: Bool) {
+        configureSignedUpdater()
+        if let signedUpdater {
+            if manual { signedUpdater.checkForUpdates() }
+            return
+        }
+        // Never silently downgrade a configured signed updater to an unsigned installer.
+        if signedConfigurationRequested {
+            if manual { message("The signed updater could not start. Please contact MacDirStat support.") }
+            return
+        }
         guard !checking, let current else { return }
         if !manual {
             guard UpdatePolicy.shouldCheck(enabled: enabled, lastAttempt: defaults.object(forKey: lastAttemptKey) as? Date, now: Date()) else { return }
@@ -82,20 +134,9 @@ final class UpdateCoordinator {
         defer { showing = false }
         let alert = NSAlert()
         alert.messageText = "MacDirStat \(version.text) is available"
-        alert.informativeText = "You have version \(current?.text ?? ""). Download the new version from GitHub. Your current app will not be replaced automatically."
+        let notes = UpdatePolicy.releaseNotesText(release.body)
+        alert.informativeText = "You have version \(current?.text ?? "")." + "\n\n" + notes
         if let icon = NSApp.applicationIconImage { alert.icon = icon }
-        let notes = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 150))
-        notes.string = String((release.body ?? "See GitHub for release notes.").prefix(12000))
-        notes.isEditable = false
-        notes.font = .systemFont(ofSize: 12)
-        notes.isVerticallyResizable = true
-        notes.autoresizingMask = [.width]
-        notes.textContainer?.widthTracksTextView = true
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 150))
-        scroll.borderType = .bezelBorder
-        scroll.hasVerticalScroller = true
-        scroll.documentView = notes
-        alert.accessoryView = scroll
         alert.addButton(withTitle: "View Release & Download")
         alert.addButton(withTitle: "Remind Me Later")
         alert.addButton(withTitle: "Skip This Version")

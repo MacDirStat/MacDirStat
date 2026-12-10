@@ -18,8 +18,9 @@ cp "$BIN" "$APP/Contents/MacOS/MacDirStat"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp LICENSE.md NOTICE.md CHANGELOG.md "$APP/Contents/Resources/"
 cp Resources/Icons/AppIcon.icns Resources/Icons/Classic.icns Resources/Icons/Midnight.icns Resources/Icons/Retro.icns "$APP/Contents/Resources/"
+bash scripts/embed-sparkle.sh "$APP" "$(dirname "$BIN")" "$identity"
 codesign --force --sign "$identity" "$APP"
-codesign --verify --strict "$APP"
+codesign --verify --deep --strict "$APP"
 if [[ "$identity" != "-" ]]; then
   actual="$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')"
   if [[ -z "$actual" || "$actual" == cdhash* ]]; then echo 'Refusing build: no stable designated requirement.' >&2; exit 1; fi

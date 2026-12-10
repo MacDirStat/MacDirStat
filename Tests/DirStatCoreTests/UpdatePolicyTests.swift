@@ -20,6 +20,16 @@ final class UpdatePolicyTests: XCTestCase {
         XCTAssertTrue(UpdatePolicy.shouldCheck(enabled: true, lastAttempt: now.addingTimeInterval(-86_400), now: now))
     }
 
+    func testCompleteNativeReleaseNotes() {
+        XCTAssertEqual(UpdatePolicy.releaseNotesText(nil), "See the release page for details.")
+        XCTAssertEqual(UpdatePolicy.releaseNotesText("  \n"), "See the release page for details.")
+        let notes = "## Changes\n\n- Faster scanning\n* Better sorting\n\nCompatibility details."
+        XCTAssertEqual(UpdatePolicy.releaseNotesText(notes), notes)
+        let long = (1...100).map { "Change \($0): Complete release notes." }.joined(separator: "\n")
+        XCTAssertGreaterThan(long.count, 950)
+        XCTAssertEqual(UpdatePolicy.releaseNotesText(long), long)
+    }
+
     func testOnlyCompleteStableReleasesAreEligible() throws {
         let valid = try release("v1.0.16")
         let draft = try release("v1.0.16", draft: true)
