@@ -5,6 +5,7 @@ import base64
 import plistlib
 import re
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -15,7 +16,7 @@ RELEASES = "https://github.com/MacDirStat/MacDirStat/releases"
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sparkle-bin", type=Path, required=True)
-    parser.add_argument("--key-account", required=True)
+    parser.add_argument("--private-key-file", type=Path, required=True)
     args = parser.parse_args()
 
     with Path("Resources/Info.plist").open("rb") as file:
@@ -29,11 +30,25 @@ def main():
     ):
         raise SystemExit("Configure the production Sparkle feed and archive verification first.")
 
-    public_key = subprocess.check_output(
-        [args.sparkle_bin / "generate_keys", "--account", args.key_account, "-p"],
-        text=True,
-    ).strip()
-    if public_key != info.get("SUPublicEDKey") or len(base64.b64decode(public_key, validate=True)) != 32:
+    try:
+        private_seed = base64.b64decode(args.private_key_file.read_text().strip(), validate=True)
+        public_key = base64.b64decode(info["SUPublicEDKey"], validate=True)
+    except (OSError, KeyError, ValueError):
+        raise SystemExit("The Sparkle signing key or app public key is malformed.") from None
+    if len(private_seed) != 32 or len(public_key) != 32:
+        raise SystemExit("Sparkle EdDSA keys must contain 32 bytes.")
+    # Derive the Ed25519 public key without importing the private key into a
+    # login Keychain, which is unavailable on headless release runners.
+    private_der = bytes.fromhex("302e020100300506032b657004220420") + private_seed
+    with tempfile.NamedTemporaryFile() as private_der_file:
+        private_der_file.write(private_der)
+        private_der_file.flush()
+        public_der = subprocess.check_output(
+            ["openssl", "pkey", "-inform", "DER", "-in", private_der_file.name,
+             "-pubout", "-outform", "DER"],
+            stderr=subprocess.DEVNULL,
+        )
+    if public_der[-32:] != public_key:
         raise SystemExit("The Sparkle signing key does not match the app's public key.")
 
     changelog = Path("CHANGELOG.md").read_text()
@@ -48,7 +63,7 @@ def main():
     out = Path("releases") / version
     archive = out / f"MacDirStat-{version}-universal.zip"
     signature = subprocess.check_output(
-        [args.sparkle_bin / "sign_update", "--account", args.key_account, "-p", archive],
+        [args.sparkle_bin / "sign_update", "--ed-key-file", args.private_key_file, "-p", archive],
         text=True,
     ).strip()
     if len(base64.b64decode(signature, validate=True)) != 64:

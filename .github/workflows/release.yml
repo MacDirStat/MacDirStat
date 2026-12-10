@@ -98,7 +98,6 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          account=macdirstat-release
           key_tool="$(find .build -type f -name generate_keys -perm -111 -print -quit)"
           test -n "$key_tool" || { echo "Sparkle signing tools were not found in the build cache." >&2; exit 1; }
           sparkle_bin="$(dirname "$key_tool")"
@@ -107,8 +106,7 @@ jobs:
           key_file="$(mktemp)"
           trap 'rm -f "$key_file"' EXIT
           printf '%s\n' "$SPARKLE_PRIVATE_KEY" > "$key_file"
-          "$sparkle_bin/generate_keys" --account "$account" -f "$key_file"
-          python3 scripts/prepare-release-metadata.py --sparkle-bin "$sparkle_bin" --key-account "$account"
+          python3 scripts/prepare-release-metadata.py --sparkle-bin "$sparkle_bin" --private-key-file "$key_file"
 
       - name: Replace the stale draft and create the verified release draft
         run: |
